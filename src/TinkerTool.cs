@@ -1141,9 +1141,11 @@ namespace Oxide.Plugins
             // A button with an icon: above the label in a tile, to its left in a wide button
             void Button(int left, int width, int height, string icon, string label, string action, string colour, bool wide) {
                 string name = $"{MenuName}.b{buttonCount++}";
-                bool off = disabled || (!CanScale && (action == "Scale" || action == "scale" || action == "pastescale"));
+                // Scale buttons without the scale plugin look disabled, but say why when clicked
+                bool unavailable = !CanScale && (action == "Scale" || action == "scale" || action == "pastescale");
+                bool off = disabled || unavailable;
                 var button = new CuiButton {
-                    Button = { Command = off ? "" : $"{MenuCommand} {action}", Color = off ? "0.14 0.14 0.14 1" : colour },
+                    Button = { Command = unavailable ? $"{MenuCommand} noscale" : off ? "" : $"{MenuCommand} {action}", Color = off ? "0.14 0.14 0.14 1" : colour },
                     Text = { Text = "" }
                 };
                 Place(button.RectTransform, left, y, left + width, height);
@@ -1254,7 +1256,8 @@ namespace Oxide.Plugins
                     string name = $"{box}.{row}{axis}";
                     ui.Add(background, box, name);
                     if (kinds[row] == "scale" && !CanScale) {
-                        var unavailable = new CuiLabel {
+                        var unavailable = new CuiButton {
+                            Button = { Command = $"{MenuCommand} noscale", Color = "0 0 0 0" },
                             Text = { Text = "-", FontSize = 13, Align = TextAnchor.MiddleCenter, Color = "1 1 1 0.25" }
                         };
                         Place(unavailable.RectTransform, 0, 0, field, rowHeight);
@@ -1407,6 +1410,7 @@ namespace Oxide.Plugins
                     SetValue(player, edited, arg.GetString(1), arg.GetInt(2, -1), arg.GetString(3));
                 return;
             }
+            if (action == "noscale") { Reply(player, "NoScaleManager"); return; } // the menu stays open
             CloseMenu(player);
             if (!CanUse(player) || !gizmos.TryGetValue(player, out var g) || g.Active != Handle.None) return;
 
