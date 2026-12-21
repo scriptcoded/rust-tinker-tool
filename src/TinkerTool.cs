@@ -66,7 +66,6 @@ namespace Oxide.Plugins
             ["Usage"] = "Usage: /tinker, or /tinker mode, drop or rate",
             ["NoTool"] = "Could not create the tool",
             ["Given"] = "Given: Pipe Tool named {0}",
-            ["OwnToolGun"] = "(your own Tool Gun works too)",
             ["NotMoved"] = "It hasn't been moved",
             ["NoScaleManager"] = "Entity Scale Manager isn't loaded",
             ["NoDuplicate"] = "This can't be duplicated",
@@ -310,24 +309,12 @@ namespace Oxide.Plugins
             item.name = ToolName;
             item.MarkDirty();
             player.GiveItem(item);
-            SendReply(player, string.Format(T(player, "Given"), ToolName) +
-                (OwnsToolGun(player) ? " " + T(player, "OwnToolGun") : ""));
+            SendReply(player, string.Format(T(player, "Given"), ToolName));
         }
 
-        private static bool OwnsToolGun(BasePlayer player) {
-            var def = ItemManager.FindItemDefinition("toolgun");
-            if (def == null) return false;
-            if (def.steamDlc != null) return def.steamDlc.HasLicense(player);
-            if (def.steamItem != null) return player.blueprints.CheckSkinOwnership(def.steamItem.id, player);
-            return false; // can't verify, so treat as not owned
-        }
-
-        // Ownership is checked on use too: a tool gun can be picked up from another player
         private static bool HoldingTool(BasePlayer player) {
             var item = player.GetActiveItem();
-            if (item == null) return false;
-            if (item.info.shortname == "toolgun") return OwnsToolGun(player);
-            return item.info.shortname == "pipetool" && item.name == ToolName;
+            return item != null && item.info.shortname == "pipetool" && item.name == ToolName;
         }
 
         // Returning non-null cancels the hit, so dragging doesn't also repair what you point at

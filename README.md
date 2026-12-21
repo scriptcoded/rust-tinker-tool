@@ -19,7 +19,7 @@
 ## Getting started
 
 1. Grant yourself a permission, unless you are a server admin.
-2. Type `/tinker` to get the tool, a pipe tool named "Tinker Tool". If you own the Tool Gun, you can hold that instead.
+2. Type `/tinker` to get the tool, a pipe tool named "Tinker Tool".
 3. Left click an object to select it, then drag a handle.
 
 ## Permissions
