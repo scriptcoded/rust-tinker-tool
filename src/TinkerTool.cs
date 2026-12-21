@@ -988,6 +988,30 @@ namespace Oxide.Plugins
                 y += 20;
             }
 
+            // What the menu is about: the item's picture and name, where there is an item for the object
+            void Title(BaseEntity ent) {
+                const int size = 40;
+                var item = ItemFor(ent);
+                int textLeft = MenuPad + 2;
+                if (item != null) {
+                    ui.Add(new CuiElement {
+                        Parent = box,
+                        Components = {
+                            new CuiImageComponent { ItemId = item.itemid, SkinId = ent.skinID },
+                            Area(MenuPad, y, MenuPad + size, size)
+                        }
+                    });
+                    textLeft += size + MenuGap;
+                }
+                var name = new CuiLabel {
+                    Text = { Text = item != null ? item.displayName.english : ent.ShortPrefabName, FontSize = 18,
+                        Font = "robotocondensed-bold.ttf", Align = TextAnchor.MiddleLeft, Color = "1 1 1 1" }
+                };
+                Place(name.RectTransform, textLeft, y, MenuWidth - MenuPad, size);
+                ui.Add(name, box);
+                y += size + MenuGap;
+            }
+
             // A button with an icon: above the label in a tile, to its left in a wide button
             void Button(int left, int width, int height, string icon, string label, string action, string colour, bool wide) {
                 string name = $"{MenuName}.b{buttonCount++}";
@@ -1029,6 +1053,7 @@ namespace Oxide.Plugins
                 y += 36 + MenuGap;
             }
 
+            if (g.Entity != null) Title(g.Entity);
             Heading("MODE");
             Row(("world", "World", "World", mode == Mode.World), ("local", "Local", "Local", mode == Mode.Local),
                 ("scale", "Scale", "Scale", mode == Mode.Scale));
@@ -1145,6 +1170,20 @@ namespace Oxide.Plugins
             Commit(ent);
             UpdateFrame(player, g);
             OpenMenu(player, g); // shows the new numbers, and stays open for the next one
+        }
+
+        // Which item places each deployable, by prefab. Built the first time it's needed.
+        private Dictionary<string, ItemDefinition> deployables = null!;
+
+        private ItemDefinition ItemFor(BaseEntity ent) {
+            if (deployables == null) {
+                deployables = new Dictionary<string, ItemDefinition>();
+                foreach (var definition in ItemManager.itemList) {
+                    var deploy = definition.GetComponent<ItemModDeployable>();
+                    if (deploy != null) deployables[deploy.entityPrefab.resourcePath] = definition;
+                }
+            }
+            return deployables.TryGetValue(ent.PrefabName, out var item) ? item : null!;
         }
 
         // A rectangle given from the parent's top left corner: left edge, top, right edge, height
