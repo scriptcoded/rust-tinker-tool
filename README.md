@@ -1,5 +1,7 @@
 **Tinker Tool** lets you move, rotate and scale placed objects with on-screen handles, like the transform tools in a 3D editor.
 
+![Tinker Tool in use](showcase.webp)
+
 ## Features
 
 * Move along one axis, across a plane, or freely
