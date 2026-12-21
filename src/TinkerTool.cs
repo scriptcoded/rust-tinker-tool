@@ -219,8 +219,12 @@ namespace Oxide.Plugins
                 homes[g.Entity] = g.Entity.transform.position;
         }
 
+        private const float CenterRadius = 0.15f; // aim this close and the middle handle is picked
+
         private static Handle HandleAt(Gizmo g, Ray ray) {
             if (g.ScaleMode) return PickScale(g, ray);
+            // The center sphere wins over anything behind or in front of it
+            if (DistanceToRay(ray, g.Position) < CenterRadius * g.Size) return Handle.Free;
             var arc = PickArc(g, ray, out g.Grab);
             return arc != Handle.None ? arc : Pick(g, ray);
         }
@@ -659,7 +663,7 @@ namespace Oxide.Plugins
 
         private static Handle PickScale(Gizmo g, Ray ray) {
             if (!g.HasEntity) return Handle.None;
-            if (DistanceToRay(ray, g.Position) < 0.15f * g.Size) return Handle.ScaleAll;
+            if (DistanceToRay(ray, g.Position) < CenterRadius * g.Size) return Handle.ScaleAll;
             var plane = PickPlane(g, ray, Handle.ScaleXY);
             return plane != Handle.None ? plane : PickAxis(g, ray, Handle.ScaleX);
         }
@@ -1488,7 +1492,6 @@ namespace Oxide.Plugins
             Vector3.Distance(p, ray.GetPoint(Mathf.Max(0f, Vector3.Dot(p - ray.origin, ray.direction))));
 
         private static Handle Pick(Gizmo g, Ray ray) {
-            if (DistanceToRay(ray, g.Position) < 0.15f * g.Size) return Handle.Free;
             var plane = PickPlane(g, ray, Handle.XY);
             return plane != Handle.None ? plane : PickAxis(g, ray, Handle.X);
         }
