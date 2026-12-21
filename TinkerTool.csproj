@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="Rust\server\Carbon.targets" />
+    <PropertyGroup>
+        <OutputType>Library</OutputType>
+        <TargetFramework>net48</TargetFramework>
+        <Nullable>enable</Nullable>
+        <LangVersion>latest</LangVersion>
+        <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+        <!-- Version clashes between Rust's own DLLs; harmless -->
+        <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+    </PropertyGroup>
+
+	<ItemGroup>
+		<Compile Remove="Rust\**" />
+	</ItemGroup>
+
+	<Target Name="DeployPlugins" AfterTargets="Build">
+		<ItemGroup>
+			<PluginFiles Include="src\*.cs" />
+		</ItemGroup>
+		<Copy SourceFiles="@(PluginFiles)" DestinationFolder="Rust\server\carbon\plugins" />
+	</Target>
+</Project>

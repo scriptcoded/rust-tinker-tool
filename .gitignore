@@ -1,0 +1,8 @@
+# The game server, with Carbon and third-party plugins. The setup scripts are GPL-3.0, so they stay out too.
+Rust/
+
+# Build output and editor files
+bin/
+obj/
+.vs/
+*.user
