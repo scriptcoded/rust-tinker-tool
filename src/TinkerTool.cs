@@ -371,7 +371,7 @@ namespace Oxide.Plugins
             if (!gizmos.TryGetValue(player, out var g) || g.Active != Handle.None) return false;
             if (Lost(g)) return false;
             UpdateFrame(player, g);
-            var handle = HandleAt(g, player.eyes.HeadRay());
+            var handle = HandleAt(g, AimRay(player));
             if (handle == Handle.None) return false;
             g.Hover = g.Resetting = handle;
             g.ResetAt = Time.realtimeSinceStartup + ResetHold;
@@ -440,7 +440,7 @@ namespace Oxide.Plugins
         // A circle around the aim point that fills clockwise while right click is held
         private void DrawProgress(BasePlayer player, float t, Gizmo g) {
             float progress = Mathf.Clamp01(1f - (g.ResetAt - Time.realtimeSinceStartup) / ResetHold);
-            Ray ray = player.eyes.HeadRay();
+            Ray ray = AimRay(player);
             Vector3 center = ray.GetPoint(Vector3.Distance(ray.origin, g.Position));
             Quaternion view = Quaternion.LookRotation(ray.direction);
             float radius = 0.08f * g.Size;
@@ -471,8 +471,21 @@ namespace Oxide.Plugins
             return gizmos.Remove(player);
         }
 
+        // Where the player is looking from and to. The server only moves the eyes down for a crouch
+        // once the player also moves or looks around, so on foot the height comes from the crouch itself.
+        private static Ray AimRay(BasePlayer player) {
+            var ray = player.eyes.HeadRay();
+            if (!player.isMounted && !player.IsCrawling()) {
+                Vector3 origin = ray.origin; // keeps any sideways lean
+                origin.y = player.transform.position.y + PlayerEyes.EyeOffset.y
+                    + PlayerEyes.DuckOffset.y * player.modelState.ducking;
+                ray.origin = origin;
+            }
+            return ray;
+        }
+
         private static BaseEntity LookedAt(BasePlayer player) =>
-            Physics.Raycast(player.eyes.HeadRay(), out var hit, config.SelectRange) ? hit.GetEntity() : null!;
+            Physics.Raycast(AimRay(player), out var hit, config.SelectRange) ? hit.GetEntity() : null!;
 
         // Right click selects what you're looking at and opens its menu; on nothing it deselects
         private void RightClick(BasePlayer player) {
@@ -519,7 +532,7 @@ namespace Oxide.Plugins
                 return;
             }
 
-            Ray ray = player.eyes.HeadRay();
+            Ray ray = AimRay(player);
 
             if (g.Resetting != Handle.None) {
                 UpdateReset(player, g, input, ray);
