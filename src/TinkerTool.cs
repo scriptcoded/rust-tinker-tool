@@ -12,14 +12,17 @@ namespace Oxide.Plugins
     {
         // ---- Permissions ----
         // use: edit things you placed yourself.  any: edit everything.
-        // duplicate: make copies, which creates objects for free.  Server admins have all three.
+        // duplicate: make copies, which creates objects for free.  delete: remove objects for good.
+        // Duplicate and delete only work on what use or any lets you edit.  Server admins have all four.
         private const string UsePermission = "tinkertool.use";
         private const string AnyPermission = "tinkertool.any";
 
         private const string DuplicatePermission = "tinkertool.duplicate";
+        private const string DeletePermission = "tinkertool.delete";
 
         private void Init() {
             permission.RegisterPermission(DuplicatePermission, this);
+            permission.RegisterPermission(DeletePermission, this);
             permission.RegisterPermission(UsePermission, this);
             permission.RegisterPermission(AnyPermission, this);
         }
@@ -1038,9 +1041,11 @@ namespace Oxide.Plugins
                     Row(("copy", "Copy", "copy", false), ("duplicate", "Duplicate", "duplicate", false));
                 else Wide("copy", "Copy settings", "copy", ButtonColour);
                 bool snapping = !surfaceSnapOff.Contains(player);
-                Row(("surface", snapping ? "Surface snap on" : "Surface snap off", "surface", snapping),
-                    ("delete", confirmDelete ? "Confirm delete" : "Delete",
+                var snap = ("surface", snapping ? "Surface snap on" : "Surface snap off", "surface", snapping);
+                if (Has(player, DeletePermission))
+                    Row(snap, ("delete", confirmDelete ? "Confirm delete" : "Delete",
                         confirmDelete ? "deleteconfirm" : "delete", confirmDelete));
+                else Row(snap);
                 Heading("PASTE");
                 disabled = !clipboard.ContainsKey(player);
                 Row(("rotation", "Rotation", "pasterotation", false), ("resize", "Scale", "pastescale", false),
@@ -1213,8 +1218,12 @@ namespace Oxide.Plugins
             if (!g.HasEntity || Lost(g) || !CanEdit(player, ent)) return;
             switch (action) {
                 case "drop": Drop(player, g); return;
-                case "delete": OpenMenu(player, g, true); return; // ask first: it can't be undone
-                case "deleteconfirm": RemoveGizmo(player); ent.Kill(); return;
+                case "delete": // ask first: it can't be undone
+                    if (Has(player, DeletePermission)) OpenMenu(player, g, true);
+                    return;
+                case "deleteconfirm":
+                    if (Has(player, DeletePermission)) { RemoveGizmo(player); ent.Kill(); }
+                    return;
                 case "copy": Copy(player, ent); return;
                 case "duplicate": if (Has(player, DuplicatePermission)) Duplicate(player, ent); return;
                 case "pasterotation": Paste(player, g, true, false, false); return;
