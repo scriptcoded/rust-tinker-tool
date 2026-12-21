@@ -831,7 +831,7 @@ namespace Oxide.Plugins
                 if (!HoldingTool(player) || !CanUse(player)) { HideHud(player); continue; }
                 // Everything HudRows depends on
                 bool open = gizmos.TryGetValue(player, out var g);
-                var key = (open, open && g.HasEntity, open && g.Entity != null ? g.Entity.ShortPrefabName : "",
+                var key = (open, open && g.HasEntity, open && g.Entity != null ? g.Entity.ShortPrefabName + g.Entity.skinID : "",
                     ModeOf(player), centerPivot.Contains(player),
                     open && g.Active != Handle.None, open && g.Resetting != Handle.None);
                 if (huds.TryGetValue(player, out var shown) && shown.Equals(key)) continue;
@@ -848,7 +848,7 @@ namespace Oxide.Plugins
             void Status(string name, string value) => rows.Add((name, value, false));
             void Key(string key, string action) => rows.Add((key, action, true));
 
-            Status("Selected", !open ? "Nothing" : g.Entity != null ? g.Entity.ShortPrefabName : "Free point");
+            if (!open || g.Entity == null) Status("Selected", !open ? "Nothing" : "Free point"); // else pictured above
             // Mode and pivot only mean something once there is something selected
             if (open) Status("Mode", mode.ToString());
             if (open && g.HasEntity) Status("Pivot", centerPivot.Contains(player) ? "Center" : "Origin");
@@ -882,7 +882,8 @@ namespace Oxide.Plugins
             CuiHelper.DestroyUi(player, HudName);
             var ui = new CuiElementContainer();
 
-            int height = titleHeight + 8;
+            var selected = gizmos.TryGetValue(player, out var g) ? g.Entity : null;
+            int height = titleHeight + 8 + (selected != null ? ItemTitleSize + 4 : 0);
             foreach (var row in rows) height += row.Name == null ? dividerHeight : rowHeight;
 
             // Top left corner
@@ -912,6 +913,10 @@ namespace Oxide.Plugins
             Text("TINKER TOOL", 14, 8, width - 10, "1 1 1 1", 15, bold: true);
 
             int y = titleHeight;
+            if (selected != null) {
+                AddItemTitle(ui, HudName, selected, 14, y, width - 8, ItemTitleSize, 15);
+                y += ItemTitleSize + 4;
+            }
             foreach (var row in rows) {
                 if (row.Name == null) {
                     Box(14, y + dividerHeight / 2, width - 10, 1, "1 1 1 0.2");
@@ -988,30 +993,6 @@ namespace Oxide.Plugins
                 y += 20;
             }
 
-            // What the menu is about: the item's picture and name, where there is an item for the object
-            void Title(BaseEntity ent) {
-                const int size = 40;
-                var item = ItemFor(ent);
-                int textLeft = MenuPad + 2;
-                if (item != null) {
-                    ui.Add(new CuiElement {
-                        Parent = box,
-                        Components = {
-                            new CuiImageComponent { ItemId = item.itemid, SkinId = ent.skinID },
-                            Area(MenuPad, y, MenuPad + size, size)
-                        }
-                    });
-                    textLeft += size + MenuGap;
-                }
-                var name = new CuiLabel {
-                    Text = { Text = item != null ? item.displayName.english : ent.ShortPrefabName, FontSize = 18,
-                        Font = "robotocondensed-bold.ttf", Align = TextAnchor.MiddleLeft, Color = "1 1 1 1" }
-                };
-                Place(name.RectTransform, textLeft, y, MenuWidth - MenuPad, size);
-                ui.Add(name, box);
-                y += size + MenuGap;
-            }
-
             // A button with an icon: above the label in a tile, to its left in a wide button
             void Button(int left, int width, int height, string icon, string label, string action, string colour, bool wide) {
                 string name = $"{MenuName}.b{buttonCount++}";
@@ -1053,7 +1034,10 @@ namespace Oxide.Plugins
                 y += 36 + MenuGap;
             }
 
-            if (g.Entity != null) Title(g.Entity);
+            if (g.Entity != null) {
+                AddItemTitle(ui, box, g.Entity, MenuPad, y, MenuWidth - MenuPad, ItemTitleSize, 18);
+                y += ItemTitleSize + MenuGap;
+            }
             Heading("MODE");
             Row(("world", "World", "World", mode == Mode.World), ("local", "Local", "Local", mode == Mode.Local),
                 ("scale", "Scale", "Scale", mode == Mode.Scale));
@@ -1170,6 +1154,31 @@ namespace Oxide.Plugins
             Commit(ent);
             UpdateFrame(player, g);
             OpenMenu(player, g); // shows the new numbers, and stays open for the next one
+        }
+
+        private const int ItemTitleSize = 40;
+
+        // An object's picture and name. Without a matching item there is only its internal name.
+        private void AddItemTitle(CuiElementContainer ui, string parent, BaseEntity ent,
+                                  int left, int top, int right, int size, int fontSize) {
+            var item = ItemFor(ent);
+            int textLeft = left + 2;
+            if (item != null) {
+                ui.Add(new CuiElement {
+                    Parent = parent,
+                    Components = {
+                        new CuiImageComponent { ItemId = item.itemid, SkinId = ent.skinID },
+                        Area(left, top, left + size, size)
+                    }
+                });
+                textLeft = left + size + MenuGap;
+            }
+            var name = new CuiLabel {
+                Text = { Text = item != null ? item.displayName.english : ent.ShortPrefabName, FontSize = fontSize,
+                    Font = "robotocondensed-bold.ttf", Align = TextAnchor.MiddleLeft, Color = "1 1 1 1" }
+            };
+            Place(name.RectTransform, textLeft, top, right, size);
+            ui.Add(name, parent);
         }
 
         // Which item places each deployable, by prefab. Built the first time it's needed.
