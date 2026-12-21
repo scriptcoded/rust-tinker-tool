@@ -251,7 +251,11 @@ namespace Oxide.Plugins
 
         private bool Snapping(BasePlayer player) => config.SurfaceSnap != surfaceSnapToggled.Contains(player);
 
-        private Mode ModeOf(BasePlayer player) => modes.TryGetValue(player, out var mode) ? mode : Mode.World;
+        // Scaling is done by Entity Scale Manager; without it everything to do with scale is switched off
+        private bool CanScale => EntityScaleManager != null;
+
+        private Mode ModeOf(BasePlayer player) =>
+            modes.TryGetValue(player, out var mode) && (mode != Mode.Scale || CanScale) ? mode : Mode.World;
 
         private void OnPlayerDisconnected(BasePlayer player) {
             gizmos.Remove(player);
@@ -264,7 +268,7 @@ namespace Oxide.Plugins
         }
 
         private void NextMode(BasePlayer player) {
-            var mode = (Mode)(((int)ModeOf(player) + 1) % 3);
+            var mode = (Mode)(((int)ModeOf(player) + 1) % (CanScale ? 3 : 2));
             modes[player] = mode;
         }
 
@@ -1137,8 +1141,9 @@ namespace Oxide.Plugins
             // A button with an icon: above the label in a tile, to its left in a wide button
             void Button(int left, int width, int height, string icon, string label, string action, string colour, bool wide) {
                 string name = $"{MenuName}.b{buttonCount++}";
+                bool off = disabled || (!CanScale && (action == "Scale" || action == "scale" || action == "pastescale"));
                 var button = new CuiButton {
-                    Button = { Command = disabled ? "" : $"{MenuCommand} {action}", Color = disabled ? "0.14 0.14 0.14 1" : colour },
+                    Button = { Command = off ? "" : $"{MenuCommand} {action}", Color = off ? "0.14 0.14 0.14 1" : colour },
                     Text = { Text = "" }
                 };
                 Place(button.RectTransform, left, y, left + width, height);
@@ -1150,11 +1155,11 @@ namespace Oxide.Plugins
                 if (iconIds.TryGetValue(icon, out var png))
                     ui.Add(new CuiElement {
                         Parent = name,
-                        Components = { new CuiRawImageComponent { Png = png, Color = disabled ? "1 1 1 0.25" : "1 1 1 1" }, Area(iconX, iconY, iconX + size, size) }
+                        Components = { new CuiRawImageComponent { Png = png, Color = off ? "1 1 1 0.25" : "1 1 1 1" }, Area(iconX, iconY, iconX + size, size) }
                     });
                 var caption = new CuiLabel {
                     Text = { Text = T(player, label), FontSize = 15, Font = "robotocondensed-bold.ttf",
-                        Align = TextAnchor.MiddleCenter, Color = disabled ? "1 1 1 0.25" : "1 1 1 1" }
+                        Align = TextAnchor.MiddleCenter, Color = off ? "1 1 1 0.25" : "1 1 1 1" }
                 };
                 if (wide) Place(caption.RectTransform, 0, 0, width, height);
                 else Place(caption.RectTransform, 0, height - 24, width, 20);
@@ -1248,6 +1253,14 @@ namespace Oxide.Plugins
                     Place(background.RectTransform, x, y, x + field, rowHeight);
                     string name = $"{box}.{row}{axis}";
                     ui.Add(background, box, name);
+                    if (kinds[row] == "scale" && !CanScale) {
+                        var unavailable = new CuiLabel {
+                            Text = { Text = "-", FontSize = 13, Align = TextAnchor.MiddleCenter, Color = "1 1 1 0.25" }
+                        };
+                        Place(unavailable.RectTransform, 0, 0, field, rowHeight);
+                        ui.Add(unavailable, name);
+                        continue;
+                    }
                     ui.Add(new CuiElement {
                         Parent = name,
                         Components = {

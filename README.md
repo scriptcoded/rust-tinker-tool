@@ -14,7 +14,7 @@
 
 ## Requirements
 
-[Entity Scale Manager](https://umod.org/plugins/entity-scale-manager) by WhiteThunder is needed for scaling. Everything else works without it.
+[Entity Scale Manager](https://umod.org/plugins/entity-scale-manager) by WhiteThunder is needed for scaling. Without it, scale mode and the scale buttons and fields are switched off, and everything else works.
 
 ## Getting started
 
