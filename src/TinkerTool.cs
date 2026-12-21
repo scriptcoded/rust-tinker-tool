@@ -1,15 +1,149 @@
 using System.Collections.Generic;
 using System.Globalization;
+using Newtonsoft.Json;
 using Oxide.Core.Plugins;
 using Oxide.Game.Rust.Cui;
 using UnityEngine;
 
 namespace Oxide.Plugins
 {
-    [Info("TinkerTool", "Script_Coded", "1.0.0")]
+    [Info("Tinker Tool", "Script_Coded", "1.0.0")]
     [Description("Move, rotate and scale placed objects with in-game handles")]
     public class TinkerTool : RustPlugin
     {
+        // ---- Configuration ----
+        private class Configuration
+        {
+            [JsonProperty("Selection range (metres)")] public float SelectRange = 20f;
+            [JsonProperty("Surface snap on by default")] public bool SurfaceSnap = true;
+            [JsonProperty("Surface snap range (metres)")] public float SurfaceRange = 30f;
+            [JsonProperty("Move snap step (metres)")] public float MoveSnap = 0.1f;
+            [JsonProperty("Rotation snap step (degrees)")] public float AngleSnap = 5f;
+            [JsonProperty("Scale snap step")] public float ScaleSnap = 0.1f;
+            [JsonProperty("Fine adjust factor (Ctrl)")] public float FineGain = 0.2f;
+            [JsonProperty("Hold to reset (seconds)")] public float ResetSeconds = 0.75f;
+            [JsonProperty("Smallest scale")] public float MinScale = 0.001f;
+            [JsonProperty("Largest scale")] public float MaxScale = 10f;
+            [JsonProperty("Most handle redraws per second (5 to 30)")] public float MaxRedraws = 30f;
+
+            // Zero or negative steps and scales would break the maths
+            public void Sanitize() {
+                SelectRange = Mathf.Max(SelectRange, 1f);
+                SurfaceRange = Mathf.Max(SurfaceRange, 1f);
+                MoveSnap = Mathf.Max(MoveSnap, 0.001f);
+                AngleSnap = Mathf.Max(AngleSnap, 0.1f);
+                ScaleSnap = Mathf.Max(ScaleSnap, 0.001f);
+                FineGain = Mathf.Clamp(FineGain, 0.01f, 1f);
+                ResetSeconds = Mathf.Max(ResetSeconds, 0.4f); // longer than a tap
+                MinScale = Mathf.Max(MinScale, 0.001f);
+                MaxScale = Mathf.Max(MaxScale, 1f);
+                MaxRedraws = Mathf.Clamp(MaxRedraws, 5f, 30f);
+            }
+        }
+
+        private static Configuration config = new Configuration();
+
+        protected override void LoadConfig() {
+            base.LoadConfig();
+            try {
+                config = Config.ReadObject<Configuration>() ?? new Configuration();
+            } catch {
+                PrintWarning("The configuration file is invalid; using the defaults and leaving the file as it is");
+                config = new Configuration();
+                return;
+            }
+            config.Sanitize();
+            SaveConfig(); // adds settings that are new in this version
+        }
+
+        protected override void LoadDefaultConfig() => config = new Configuration();
+
+        protected override void SaveConfig() => Config.WriteObject(config, true);
+
+        // ---- Text, translatable through oxide/lang ----
+        protected override void LoadDefaultMessages() => lang.RegisterMessages(new Dictionary<string, string> {
+            ["NoPermission"] = "You don't have permission to use the Tinker Tool",
+            ["Usage"] = "Usage: /tinker, or /tinker mode, drop or rate",
+            ["NoTool"] = "Could not create the tool",
+            ["Given"] = "Given: Pipe Tool named {0}",
+            ["OwnToolGun"] = "(your own Tool Gun works too)",
+            ["NotMoved"] = "It hasn't been moved",
+            ["NoScaleManager"] = "Entity Scale Manager isn't loaded",
+            ["NoDuplicate"] = "This can't be duplicated",
+            ["SelectFirst"] = "Select an object first",
+            ["Rate"] = "Redraw {0}/s, server {1} fps, {2} selection(s), {3} ms per pass",
+            ["Reset.X"] = "Resetting X position",
+            ["Reset.Y"] = "Resetting Y position",
+            ["Reset.Z"] = "Resetting Z position",
+            ["Reset.XY"] = "Resetting XY position",
+            ["Reset.XZ"] = "Resetting XZ position",
+            ["Reset.YZ"] = "Resetting YZ position",
+            ["Reset.RotateX"] = "Resetting X rotation",
+            ["Reset.RotateY"] = "Resetting Y rotation",
+            ["Reset.RotateZ"] = "Resetting Z rotation",
+            ["Reset.ScaleX"] = "Resetting X scale",
+            ["Reset.ScaleY"] = "Resetting Y scale",
+            ["Reset.ScaleZ"] = "Resetting Z scale",
+            ["Reset.ScaleXY"] = "Resetting XY scale",
+            ["Reset.ScaleXZ"] = "Resetting XZ scale",
+            ["Reset.ScaleYZ"] = "Resetting YZ scale",
+            ["Reset.ScaleAll"] = "Resetting scale",
+            ["Reset.Free"] = "Resetting everything",
+            ["Title"] = "TINKER TOOL",
+            ["Selected"] = "Selected",
+            ["Nothing"] = "Nothing",
+            ["FreePoint"] = "Free point",
+            ["Mode"] = "Mode",
+            ["Pivot"] = "Pivot",
+            ["World"] = "World",
+            ["Local"] = "Local",
+            ["Scale"] = "Scale",
+            ["Origin"] = "Origin",
+            ["Center"] = "Center",
+            ["Click"] = "Click",
+            ["SelectObject"] = "Select object",
+            ["Release"] = "Release",
+            ["Finish"] = "Finish",
+            ["Shift"] = "Shift",
+            ["Snap"] = "Snap",
+            ["Ctrl"] = "Ctrl",
+            ["FineAdjust"] = "Fine adjust",
+            ["Hold"] = "Hold",
+            ["Reset"] = "Reset",
+            ["Cancel"] = "Cancel",
+            ["LeftDrag"] = "Left drag",
+            ["MoveRotate"] = "Move / rotate",
+            ["RightClick"] = "Right click",
+            ["Menu"] = "Menu",
+            ["RightHold"] = "Right hold",
+            ["ResetHandle"] = "Reset handle",
+            ["ReloadKey"] = "R",
+            ["NextMode"] = "Next mode",
+            ["ClickAway"] = "Click away",
+            ["Deselect"] = "Deselect",
+            ["HeadingMode"] = "MODE",
+            ["HeadingPivot"] = "PIVOT",
+            ["HeadingActions"] = "ACTIONS",
+            ["HeadingPaste"] = "PASTE",
+            ["HeadingReset"] = "RESET",
+            ["Drop"] = "Drop to ground",
+            ["Copy"] = "Copy",
+            ["CopySettings"] = "Copy settings",
+            ["Duplicate"] = "Duplicate",
+            ["SnapOn"] = "Surface snap on",
+            ["SnapOff"] = "Surface snap off",
+            ["Delete"] = "Delete",
+            ["ConfirmDelete"] = "Confirm delete",
+            ["Height"] = "Height",
+            ["Rotation"] = "Rotation",
+            ["Position"] = "Position",
+            ["Close"] = "Close",
+        }, this);
+
+        private string T(BasePlayer player, string key) => lang.GetMessage(key, this, player.UserIDString);
+
+        private void Reply(BasePlayer player, string key) => SendReply(player, T(player, key));
+
         // ---- Permissions ----
         // use: edit things you placed yourself.  any: edit everything.
         // duplicate: make copies, which creates objects for free.  delete: remove objects for good.
@@ -43,7 +177,7 @@ namespace Oxide.Plugins
         // For typed commands: says why nothing happens
         private bool Allowed(BasePlayer player) {
             if (CanUse(player)) return true;
-            SendReply(player, "You don't have permission to use the Tinker Tool");
+            Reply(player, "NoPermission");
             return false;
         }
 
@@ -90,7 +224,7 @@ namespace Oxide.Plugins
             public Vector3? FreeHome;     // where a free point started
         }
 
-        private const float Redraw = 1f / 30f;
+        private static float Redraw => 1f / config.MaxRedraws;
         // An idle gizmo is redrawn less often, with shapes that last long enough to bridge the gap
         private const float IdleRedraw = 0.45f, IdleLifetime = 0.52f;
         private readonly Dictionary<BasePlayer, Gizmo> gizmos = new Dictionary<BasePlayer, Gizmo>();
@@ -112,8 +246,10 @@ namespace Oxide.Plugins
         private static void KeepPivot(Gizmo g, Vector3 localPivot) =>
             g.Entity.transform.position += g.Position - g.Entity.transform.TransformPoint(localPivot);
 
-        // The center sphere sticks objects to whatever you aim at, unless turned off here
-        private readonly HashSet<BasePlayer> surfaceSnapOff = new HashSet<BasePlayer>();
+        // Players who flipped surface snap away from the configured default
+        private readonly HashSet<BasePlayer> surfaceSnapToggled = new HashSet<BasePlayer>();
+
+        private bool Snapping(BasePlayer player) => config.SurfaceSnap != surfaceSnapToggled.Contains(player);
 
         private Mode ModeOf(BasePlayer player) => modes.TryGetValue(player, out var mode) ? mode : Mode.World;
 
@@ -122,7 +258,7 @@ namespace Oxide.Plugins
             modes.Remove(player);
             centerPivot.Remove(player);
             clipboard.Remove(player);
-            surfaceSnapOff.Remove(player);
+            surfaceSnapToggled.Remove(player);
             huds.Remove(player);
             openMenus.Remove(player);
         }
@@ -160,18 +296,18 @@ namespace Oxide.Plugins
                 case "mode": NextMode(player); break;
                 case "drop": DropSelected(player); break;
                 case "rate": ReplyRate(player); break;
-                default: SendReply(player, "Usage: /tinker, or /tinker mode, drop or rate"); break;
+                default: Reply(player, "Usage"); break;
             }
         }
 
         private void GiveTool(BasePlayer player) {
             var item = ItemManager.CreateByName("pipetool");
-            if (item == null) { SendReply(player, "Could not create the tool"); return; }
+            if (item == null) { Reply(player, "NoTool"); return; }
             item.name = ToolName;
             item.MarkDirty();
             player.GiveItem(item);
-            SendReply(player, $"Given: Pipe Tool named {ToolName}" +
-                (OwnsToolGun(player) ? " (your own Tool Gun works too)" : ""));
+            SendReply(player, string.Format(T(player, "Given"), ToolName) +
+                (OwnsToolGun(player) ? " " + T(player, "OwnToolGun") : ""));
         }
 
         private static bool OwnsToolGun(BasePlayer player) {
@@ -203,7 +339,7 @@ namespace Oxide.Plugins
             Mathf.Clamp(Vector3.Distance(eyes, position) * 0.25f, 0.5f, 5f);
 
         // ---- Reset: hold right click on a handle ----
-        private const float ResetHold = 0.75f;
+        private static float ResetHold => config.ResetSeconds;
 
         // Position resets to where it was before the gizmo first moved it (forgotten on reload).
         // Rotation resets to world aligned.
@@ -289,7 +425,7 @@ namespace Oxide.Plugins
                     if (g.HasEntity) g.Entity.transform.position -= offset;
                     else g.Position -= offset;
                 } else if (h != Handle.Free) {
-                    SendReply(player, "It hasn't been moved");
+                    Reply(player, "NotMoved");
                     return;
                 }
             }
@@ -302,7 +438,7 @@ namespace Oxide.Plugins
         private const int ProgressSegments = 24;
 
         // A circle around the aim point that fills clockwise while right click is held
-        private static void DrawProgress(BasePlayer player, float t, Gizmo g) {
+        private void DrawProgress(BasePlayer player, float t, Gizmo g) {
             float progress = Mathf.Clamp01(1f - (g.ResetAt - Time.realtimeSinceStartup) / ResetHold);
             Ray ray = player.eyes.HeadRay();
             Vector3 center = ray.GetPoint(Vector3.Distance(ray.origin, g.Position));
@@ -318,30 +454,7 @@ namespace Oxide.Plugins
             for (int i = 0; i < filled; i++)
                 Line(player, Point((float)i / ProgressSegments), Point((float)(i + 1) / ProgressSegments), Color.white, t);
 
-            Text(player, center + view * Vector3.down * (radius * 1.6f), ResetLabel(g.Resetting), t);
-        }
-
-        // Says what is about to be reset
-        private static string ResetLabel(Handle h) {
-            switch (h) {
-                case Handle.X: return "Resetting X position";
-                case Handle.Y: return "Resetting Y position";
-                case Handle.Z: return "Resetting Z position";
-                case Handle.XY: return "Resetting XY position";
-                case Handle.XZ: return "Resetting XZ position";
-                case Handle.YZ: return "Resetting YZ position";
-                case Handle.RotateX: return "Resetting X rotation";
-                case Handle.RotateY: return "Resetting Y rotation";
-                case Handle.RotateZ: return "Resetting Z rotation";
-                case Handle.ScaleX: return "Resetting X scale";
-                case Handle.ScaleY: return "Resetting Y scale";
-                case Handle.ScaleZ: return "Resetting Z scale";
-                case Handle.ScaleAll: return "Resetting scale";
-                case Handle.ScaleXY: return "Resetting XY scale";
-                case Handle.ScaleXZ: return "Resetting XZ scale";
-                case Handle.ScaleYZ: return "Resetting YZ scale";
-                default: return "Resetting everything";
-            }
+            Text(player, center + view * Vector3.down * (radius * 1.6f), T(player, "Reset." + g.Resetting), t);
         }
 
         // Removes shapes that would otherwise linger. Also clears the player's other ddraw shapes.
@@ -359,7 +472,7 @@ namespace Oxide.Plugins
         }
 
         private static BaseEntity LookedAt(BasePlayer player) =>
-            Physics.Raycast(player.eyes.HeadRay(), out var hit, 20f) ? hit.GetEntity() : null!;
+            Physics.Raycast(player.eyes.HeadRay(), out var hit, config.SelectRange) ? hit.GetEntity() : null!;
 
         // Right click selects what you're looking at and opens its menu; on nothing it deselects
         private void RightClick(BasePlayer player) {
@@ -446,7 +559,7 @@ namespace Oxide.Plugins
 
             if (IsRing(g.Active)) Rotate(g, ray);
             else if (IsScale(g.Active)) Scale(g, ray);
-            else if (g.Active == Handle.Free && g.HasEntity && !surfaceSnapOff.Contains(player)) SnapToSurface(g, ray);
+            else if (g.Active == Handle.Free && g.HasEntity && Snapping(player)) SnapToSurface(g, ray);
             else Move(g, ray);
         }
 
@@ -512,7 +625,7 @@ namespace Oxide.Plugins
             var ent = g.Entity;
             float nearest = float.MaxValue;
             Vector3 point = Vector3.zero, normal = Vector3.up;
-            foreach (var hit in Physics.RaycastAll(ray, 30f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) {
+            foreach (var hit in Physics.RaycastAll(ray, config.SurfaceRange, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) {
                 if (hit.distance >= nearest || IsPartOf(ent, hit)) continue;
                 nearest = hit.distance;
                 point = hit.point;
@@ -634,7 +747,8 @@ namespace Oxide.Plugins
         // ---- Scaling, done by Entity Scale Manager ----
         [PluginReference] private Plugin EntityScaleManager = null!;
 
-        private const float MinScale = 0.001f, MaxScale = 10f; // zero would break the ratios
+        private static float MinScale => config.MinScale;
+        private static float MaxScale => config.MaxScale;
         private const float SmallScale = 0.25f;                 // below this, growing is sped up
 
         private static bool IsScale(Handle h) => h >= Handle.ScaleX && h <= Handle.ScaleYZ;
@@ -672,7 +786,7 @@ namespace Oxide.Plugins
             Quaternion.LookRotation(ray.direction) * new Vector3(1f, 1f, 0f).normalized;
 
         private void StartScaling(BasePlayer player, Gizmo g, Ray ray) {
-            if (EntityScaleManager == null) { SendReply(player, "Entity Scale Manager isn't loaded"); return; }
+            if (EntityScaleManager == null) { Reply(player, "NoScaleManager"); return; }
             bool uniform = g.Hover == Handle.ScaleAll;
             // The center cube has no axis of its own: drag towards the upper right to grow
             if (uniform) {
@@ -818,9 +932,11 @@ namespace Oxide.Plugins
             return g.Position + (a + b) * (g.Size * 0.55f * Stretch(g)) + lift;
         }
 
-        private const float FineGain = 0.2f; // ctrl: movement and snap steps are this much smaller
+        private static float FineGain => config.FineGain; // ctrl: movement and snap steps are this much smaller
         // Snap steps while shift is held: metres, degrees and scale
-        private const float MoveSnap = 0.1f, AngleSnap = 5f, ScaleSnap = 0.1f;
+        private static float MoveSnap => config.MoveSnap;
+        private static float AngleSnap => config.AngleSnap;
+        private static float ScaleSnap => config.ScaleSnap;
 
         private static float SnapTo(float value, float step) => Mathf.Round(value / step) * step;
 
@@ -849,10 +965,10 @@ namespace Oxide.Plugins
             var mode = ModeOf(player);
             bool open = gizmos.TryGetValue(player, out var g);
             var rows = new List<(string Name, string Value, bool IsKey)>();
-            void Status(string name, string value) => rows.Add((name, value, false));
-            void Key(string key, string action) => rows.Add((key, action, true));
+            void Status(string name, string value) => rows.Add((T(player, name), T(player, value), false));
+            void Key(string key, string action) => rows.Add((T(player, key), T(player, action), true));
 
-            if (!open || g.Entity == null) Status("Selected", !open ? "Nothing" : "Free point"); // else pictured above
+            if (!open || g.Entity == null) Status("Selected", !open ? "Nothing" : "FreePoint"); // else pictured above
             // Mode and pivot only mean something once there is something selected
             if (open) Status("Mode", mode.ToString());
             if (open && g.HasEntity) Status("Pivot", centerPivot.Contains(player) ? "Center" : "Origin");
@@ -860,23 +976,23 @@ namespace Oxide.Plugins
 
             // Only what can be done right now
             if (!open) {
-                Key("Click", "Select object");
+                Key("Click", "SelectObject");
             } else if (g.Active != Handle.None) {
                 Key("Release", "Finish");
                 Key("Shift", "Snap");
-                Key("Ctrl", "Fine adjust");
+                Key("Ctrl", "FineAdjust");
             } else if (g.Resetting != Handle.None) {
                 Key("Hold", "Reset");
                 Key("Release", "Cancel");
             } else {
-                if (mode != Mode.Scale) Key("Left drag", "Move / rotate");
-                else if (g.HasEntity) Key("Left drag", "Scale");
-                Key("Right click", "Menu");
-                Key("Right hold", "Reset handle");
-                Key("R", "Next mode");
+                if (mode != Mode.Scale) Key("LeftDrag", "MoveRotate");
+                else if (g.HasEntity) Key("LeftDrag", "Scale");
+                Key("RightClick", "Menu");
+                Key("RightHold", "ResetHandle");
+                Key("ReloadKey", "NextMode");
                 Key("Shift", "Snap");
-                Key("Ctrl", "Fine adjust");
-                Key("Click away", "Deselect");
+                Key("Ctrl", "FineAdjust");
+                Key("ClickAway", "Deselect");
             }
             return rows;
         }
@@ -914,7 +1030,7 @@ namespace Oxide.Plugins
             }
 
             Box(0, 0, 4, height, "0.80 0.55 0.10 1"); // accent stripe down the side
-            Text("TINKER TOOL", 14, 8, width - 10, "1 1 1 1", 15, bold: true);
+            Text(T(player, "Title"), 14, 8, width - 10, "1 1 1 1", 15, bold: true);
 
             int y = titleHeight;
             if (selected != null) {
@@ -989,7 +1105,7 @@ namespace Oxide.Plugins
 
             void Heading(string text) {
                 var heading = new CuiLabel {
-                    Text = { Text = text, FontSize = 12, Font = "robotocondensed-bold.ttf",
+                    Text = { Text = T(player, text), FontSize = 12, Font = "robotocondensed-bold.ttf",
                         Align = TextAnchor.LowerLeft, Color = "0.75 0.75 0.75 1" }
                 };
                 Place(heading.RectTransform, MenuPad + 2, y, MenuWidth - MenuPad, 18);
@@ -1016,7 +1132,7 @@ namespace Oxide.Plugins
                         Components = { new CuiRawImageComponent { Png = png, Color = disabled ? "1 1 1 0.25" : "1 1 1 1" }, Area(iconX, iconY, iconX + size, size) }
                     });
                 var caption = new CuiLabel {
-                    Text = { Text = label, FontSize = 15, Font = "robotocondensed-bold.ttf",
+                    Text = { Text = T(player, label), FontSize = 15, Font = "robotocondensed-bold.ttf",
                         Align = TextAnchor.MiddleCenter, Color = disabled ? "1 1 1 0.25" : "1 1 1 1" }
                 };
                 if (wide) Place(caption.RectTransform, 0, 0, width, height);
@@ -1042,29 +1158,29 @@ namespace Oxide.Plugins
                 AddItemTitle(ui, box, g.Entity, MenuPad, y, MenuWidth - MenuPad, ItemTitleSize, 18);
                 y += ItemTitleSize + MenuGap;
             }
-            Heading("MODE");
+            Heading("HeadingMode");
             Row(("world", "World", "World", mode == Mode.World), ("local", "Local", "Local", mode == Mode.Local),
                 ("scale", "Scale", "Scale", mode == Mode.Scale));
             if (g.HasEntity) {
-                Heading("PIVOT");
+                Heading("HeadingPivot");
                 Row(("origin", "Origin", "origin", !center), ("center", "Center", "center", center));
-                Heading("ACTIONS");
-                Wide("drop", "Drop to ground", "drop", ButtonColour);
+                Heading("HeadingActions");
+                Wide("drop", "Drop", "drop", ButtonColour);
                 if (Has(player, DuplicatePermission))
                     Row(("copy", "Copy", "copy", false), ("duplicate", "Duplicate", "duplicate", false));
-                else Wide("copy", "Copy settings", "copy", ButtonColour);
-                bool snapping = !surfaceSnapOff.Contains(player);
-                var snap = ("surface", snapping ? "Surface snap on" : "Surface snap off", "surface", snapping);
+                else Wide("copy", "CopySettings", "copy", ButtonColour);
+                bool snapping = Snapping(player);
+                var snap = ("surface", snapping ? "SnapOn" : "SnapOff", "surface", snapping);
                 if (Has(player, DeletePermission))
-                    Row(snap, ("delete", confirmDelete ? "Confirm delete" : "Delete",
+                    Row(snap, ("delete", confirmDelete ? "ConfirmDelete" : "Delete",
                         confirmDelete ? "deleteconfirm" : "delete", confirmDelete));
                 else Row(snap);
-                Heading("PASTE");
+                Heading("HeadingPaste");
                 disabled = !clipboard.ContainsKey(player);
                 Row(("rotation", "Rotation", "pasterotation", false), ("resize", "Scale", "pastescale", false),
                     ("height", "Height", "pasteheight", false));
                 disabled = false;
-                Heading("RESET");
+                Heading("HeadingReset");
                 Row(("position", "Position", "position", false), ("rotation", "Rotation", "rotation", false),
                     ("resize", "Scale", "scale", false));
             }
@@ -1074,14 +1190,14 @@ namespace Oxide.Plugins
             background.RectTransform.OffsetMin = $"40 {-total / 2}";
             background.RectTransform.OffsetMax = $"{40 + MenuWidth} {total / 2}";
 
-            if (g.HasEntity) AddValuePanel(ui, g, total);
+            if (g.HasEntity) AddValuePanel(player, ui, g, total);
 
             openMenus.Add(player);
             CuiHelper.AddUi(player, ui);
         }
 
         // Position, rotation and scale as editable numbers, beside the menu and level with its top
-        private void AddValuePanel(CuiElementContainer ui, Gizmo g, int menuHeight) {
+        private void AddValuePanel(BasePlayer player, CuiElementContainer ui, Gizmo g, int menuHeight) {
             const int width = 250, label = 68, field = 54, rowHeight = 26, height = 4 * (rowHeight + 4) + MenuPad;
             var box = MenuName + ".values";
             int left = 40 + MenuWidth + MenuGap, top = menuHeight / 2;
@@ -1104,7 +1220,7 @@ namespace Oxide.Plugins
                 Caption("XYZ"[axis].ToString(), MenuPad + label + axis * (field + 4), MenuPad, field, TextAnchor.MiddleCenter);
             for (int row = 0; row < kinds.Length; row++) {
                 int y = MenuPad + (row + 1) * (rowHeight + 4);
-                Caption(char.ToUpper(kinds[row][0]) + kinds[row].Substring(1), MenuPad, y, label, TextAnchor.MiddleLeft);
+                Caption(T(player, char.ToUpper(kinds[row][0]) + kinds[row].Substring(1)), MenuPad, y, label, TextAnchor.MiddleLeft);
                 for (int axis = 0; axis < 3; axis++) {
                     int x = MenuPad + label + axis * (field + 4);
                     var background = new CuiPanel { Image = { Color = ButtonColour } };
@@ -1264,7 +1380,7 @@ namespace Oxide.Plugins
 
             if (action == "origin") { centerPivot.Remove(player); return; }
             if (action == "center") { centerPivot.Add(player); return; }
-            if (action == "surface") { if (!surfaceSnapOff.Remove(player)) surfaceSnapOff.Add(player); return; }
+            if (action == "surface") { if (!surfaceSnapToggled.Remove(player)) surfaceSnapToggled.Add(player); return; }
 
             var ent = g.Entity;
             if (!g.HasEntity || Lost(g) || !CanEdit(player, ent)) return;
@@ -1287,7 +1403,7 @@ namespace Oxide.Plugins
             if (action == "rotation") { ent.transform.rotation = Quaternion.identity; KeepPivot(g, localPivot); }
             else if (action == "scale") { Reset(player, g, Handle.ScaleAll); return; }
             else if (action == "position") {
-                if (!homes.TryGetValue(ent, out var home)) { SendReply(player, "It hasn't been moved"); return; }
+                if (!homes.TryGetValue(ent, out var home)) { Reply(player, "NotMoved"); return; }
                 ent.transform.position = home;
             }
             else return;
@@ -1321,7 +1437,7 @@ namespace Oxide.Plugins
         // A new object in the same spot, selected so it can be dragged away. Contents aren't copied.
         private void Duplicate(BasePlayer player, BaseEntity ent) {
             var copy = GameManager.server.CreateEntity(ent.PrefabName, ent.transform.position, ent.transform.rotation);
-            if (copy == null) { SendReply(player, "This can't be duplicated"); return; }
+            if (copy == null) { Reply(player, "NoDuplicate"); return; }
             copy.OwnerID = player.userID;
             copy.skinID = ent.skinID;
             copy.Spawn();
@@ -1356,7 +1472,7 @@ namespace Oxide.Plugins
         // ---- Drop to ground ----
         private void DropSelected(BasePlayer player) {
             if (gizmos.TryGetValue(player, out var g) && g.Active == Handle.None) Drop(player, g);
-            else SendReply(player, "Select an object first");
+            else Reply(player, "SelectFirst");
         }
 
         private const int DropSamples = 9; // probes along each side of the object's footprint
@@ -1540,8 +1656,8 @@ namespace Oxide.Plugins
         }
 
         private void ReplyRate(BasePlayer player) {
-            SendReply(player, $"Redraw {1f / (redrawTicks * Redraw):0.#}/s, server {Performance.report.frameRate} fps, "
-                + $"{gizmos.Count} gizmo(s), {drawCost * 1000f:0.00} ms per pass");
+            SendReply(player, string.Format(T(player, "Rate"), (1f / (redrawTicks * Redraw)).ToString("0.#"),
+                Performance.report.frameRate, gizmos.Count, (drawCost * 1000f).ToString("0.00")));
         }
 
         private void DrawGizmos() {
