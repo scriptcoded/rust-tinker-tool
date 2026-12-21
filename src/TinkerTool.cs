@@ -212,7 +212,7 @@ namespace Oxide.Plugins
             // How far the aim has moved the drag, before and after the gain
             public Vector3 RawMove, Move;
             public float RawAngle, Turn, RawOffset, Offset;
-            public float EyeHeight;        // eyes above feet when the drag started
+            public float EyeHeight;        // eyes above feet on the last drag tick
             public Vector3 Aim;            // last tick's aim, for uniform scaling
             public bool FrameTurns;        // local space: the handles already rotate with the object
             // What was last drawn, to tell whether an idle redraw is enough
@@ -554,13 +554,16 @@ namespace Oxide.Plugins
 
             g.Snap = input.IsDown(BUTTON.SPRINT);
             g.Gain = input.IsDown(BUTTON.DUCK) ? FineGain : 1f;
-            // Ctrl also crouches, so ignore height changes or the object would jump
-            ray = new Ray(new Vector3(ray.origin.x, player.transform.position.y + g.EyeHeight, ray.origin.z), ray.direction);
+            // Ctrl also crouches. Aim with the real eyes, but don't let the change of height itself
+            // drag anything: "before" is this tick's aim from last tick's height.
+            float feet = player.transform.position.y;
+            Ray before = new Ray(new Vector3(ray.origin.x, feet + g.EyeHeight, ray.origin.z), ray.direction);
+            g.EyeHeight = ray.origin.y - feet;
 
-            if (IsRing(g.Active)) Rotate(g, ray);
-            else if (IsScale(g.Active)) Scale(g, ray);
+            if (IsRing(g.Active)) Rotate(g, ray, before);
+            else if (IsScale(g.Active)) Scale(g, ray, before);
             else if (g.Active == Handle.Free && g.HasEntity && Snapping(player)) SnapToSurface(g, ray);
-            else Move(g, ray);
+            else Move(g, ray, before);
         }
 
         // Starts dragging the hovered handle, unless the aim gives nothing to drag along
@@ -598,10 +601,11 @@ namespace Oxide.Plugins
             }
         }
 
-        private void Move(Gizmo g, Ray ray) {
+        private void Move(Gizmo g, Ray ray, Ray before) {
             if (!DragPoint(g.Active, g, ray, out var point)) return;
             Vector3 raw = point - g.StartHit;
-            g.Move += (raw - g.RawMove) * g.Gain;
+            Vector3 aimed = DragPoint(g.Active, g, before, out var earlier) ? earlier - g.StartHit : raw;
+            g.Move += (aimed - g.RawMove) * g.Gain;
             g.RawMove = raw;
             Vector3 delta = g.Move;
             if (g.Snap) {
@@ -709,10 +713,12 @@ namespace Oxide.Plugins
         }
 
         // Dragging along the ring's tangent turns it; one radius of travel is one radian
-        private void Rotate(Gizmo g, Ray ray) {
+        private void Rotate(Gizmo g, Ray ray, Ray before) {
             if (!ClosestOnAxis(g.Grab, g.Tangent, ray, out float t)) return;
-            float raw = (t - Vector3.Dot(g.StartHit, g.Tangent)) / g.TurnSize * Mathf.Rad2Deg;
-            g.Turn += (raw - g.RawAngle) * g.Gain;
+            float Degrees(float along) => (along - Vector3.Dot(g.StartHit, g.Tangent)) / g.TurnSize * Mathf.Rad2Deg;
+            float raw = Degrees(t);
+            float aimed = ClosestOnAxis(g.Grab, g.Tangent, before, out float earlier) ? Degrees(earlier) : raw;
+            g.Turn += (aimed - g.RawAngle) * g.Gain;
             g.RawAngle = raw;
             float angle = g.Snap ? SnapTo(g.Turn, AngleSnap * g.Gain) : g.Turn;
             if (Mathf.Abs(angle - g.Angle) < 0.5f) return;
@@ -805,20 +811,22 @@ namespace Oxide.Plugins
         }
 
         // Axis: dragging twice as far from the center doubles it. Center: one gizmo length adds 100%.
-        private void Scale(Gizmo g, Ray ray) {
+        private void Scale(Gizmo g, Ray ray, Ray before) {
             bool uniform = g.Active == Handle.ScaleAll;
-            float raw;
+            float raw, aimed;
             if (uniform) {
                 // Only turning the aim counts, so walking around the object doesn't change its size
                 g.ScaleDirection = UpperRight(ray);
                 raw = g.RawOffset + Vector3.Dot(ray.direction - g.Aim, g.ScaleDirection)
                     * Vector3.Distance(ray.origin, g.Position);
                 g.Aim = ray.direction;
+                aimed = raw; // follows the aim's direction, which height doesn't change
             } else {
                 if (!ClosestOnAxis(g.Position, g.ScaleDirection, ray, out float t)) return;
                 raw = t - g.GrabDistance;
+                aimed = ClosestOnAxis(g.Position, g.ScaleDirection, before, out float earlier) ? earlier - g.GrabDistance : raw;
             }
-            g.Offset += (raw - g.RawOffset) * g.Gain;
+            g.Offset += (aimed - g.RawOffset) * g.Gain;
             g.RawOffset = raw;
             float factor = 1f + g.Offset / (uniform ? g.Size : g.GrabDistance);
             factor = Mathf.Max(factor, 0f);
