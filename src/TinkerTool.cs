@@ -298,6 +298,8 @@ namespace Oxide.Plugins
         private void NextMode(BasePlayer player) {
             var mode = (Mode)(((int)ModeOf(player) + 1) % (CanScale ? 3 : 2));
             modes[player] = mode;
+            // An open menu shows the mode, so it is rebuilt
+            if (openMenus.Contains(player) && gizmos.TryGetValue(player, out var g)) OpenMenu(player, g);
         }
 
         // Also runs during a drag, so the handles turn with the object in local space.
