@@ -823,6 +823,8 @@ namespace Oxide.Plugins
         }
 
         // ---- Scaling, done by Entity Scale Manager ----
+        // The field has to carry the other plugin's name
+        // ReSharper disable once InconsistentNaming
         [PluginReference] private Plugin EntityScaleManager = null!;
 
         private const float SmallScale = 0.25f;                 // below this, growing is sped up
