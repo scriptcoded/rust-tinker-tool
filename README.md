@@ -40,7 +40,7 @@ Server admins have all of them.
 * `/tinker` -- Get the tool
 * `/tinker mode` -- Switch between world, local and scale mode
 * `/tinker drop` -- Drop the selected object to the ground
-* `/tinker rate` -- Show how often the handles are redrawn, and what it costs
+* `/tinker rate` -- Show how often the handles are redrawn, and what it costs performance wise
 
 ## Controls
 
