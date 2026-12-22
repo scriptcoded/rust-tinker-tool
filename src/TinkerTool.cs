@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace Oxide.Plugins
 {
-    [Info("Tinker Tool", "ScriptCoded", "1.0.0")]
+    [Info("Tinker Tool", "ScriptCoded", "1.0.1")]
     [Description("Move, rotate and scale placed objects with in-game handles")]
     public class TinkerTool : RustPlugin
     {
