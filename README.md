@@ -76,7 +76,9 @@ Shift and Ctrl have no effect while surface snap is placing an object.
   "Hold to reset (seconds)": 0.75,
   "Smallest scale": 0.001,
   "Largest scale": 10.0,
-  "Most handle redraws per second (5 to 30)": 30.0
+  "Most handle redraws per second (5 to 30)": 30.0,
+  "Seconds between duplicates": 1.0,
+  "Menu background blur material (asset path)": "assets/content/ui/uibackgroundblur.mat"
 }
 ```
 

@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace Oxide.Plugins
 {
-    [Info("Tinker Tool", "Script_Coded", "1.0.0")]
+    [Info("Tinker Tool", "ScriptCoded", "1.0.0")]
     [Description("Move, rotate and scale placed objects with in-game handles")]
     public class TinkerTool : RustPlugin
     {
@@ -26,6 +26,10 @@ namespace Oxide.Plugins
             [JsonProperty("Largest scale")] public float MaxScale = 10f;
             [JsonProperty("Most handle redraws per second (5 to 30)")] public float MaxRedraws = 30f;
 
+            [JsonProperty("Seconds between duplicates")] public float DuplicateCooldown = 1f;
+            [JsonProperty("Menu background blur material (asset path)")]
+            public string BlurMaterial = "assets/content/ui/uibackgroundblur.mat";
+
             // Zero or negative steps and scales would break the maths
             public void Sanitize() {
                 SelectRange = Mathf.Max(SelectRange, 1f);
@@ -38,6 +42,7 @@ namespace Oxide.Plugins
                 MinScale = Mathf.Max(MinScale, 0.001f);
                 MaxScale = Mathf.Max(MaxScale, 1f);
                 MaxRedraws = Mathf.Clamp(MaxRedraws, 5f, 30f);
+                DuplicateCooldown = Mathf.Max(DuplicateCooldown, 0f);
             }
         }
 
@@ -68,6 +73,7 @@ namespace Oxide.Plugins
             ["Given"] = "Given: Pipe Tool named {0}",
             ["NotMoved"] = "It hasn't been moved",
             ["NoScaleManager"] = "Entity Scale Manager isn't loaded",
+            ["Cooldown"] = "Wait a moment before duplicating again",
             ["NoDuplicate"] = "This can't be duplicated",
             ["SelectFirst"] = "Select an object first",
             ["Rate"] = "Redraw {0}/s, server {1} fps, {2} selection(s), {3} ms per pass",
@@ -228,7 +234,27 @@ namespace Oxide.Plugins
         private const float IdleRedraw = 0.45f, IdleLifetime = 0.52f;
         private readonly Dictionary<BasePlayer, Gizmo> gizmos = new Dictionary<BasePlayer, Gizmo>();
 
+        // Input and hit hooks fire constantly, so they're only on while somebody has the tool out
+        private bool listening = true, watchingKills = true; // loaded plugins start subscribed
+
+        private void Listen(bool wanted) {
+            if (wanted == listening) return;
+            listening = wanted;
+            if (wanted) { Subscribe(nameof(OnPlayerInput)); Subscribe(nameof(OnHammerHit)); Subscribe(nameof(CanUseWire)); }
+            else { Unsubscribe(nameof(OnPlayerInput)); Unsubscribe(nameof(OnHammerHit)); Unsubscribe(nameof(CanUseWire)); }
+        }
+
+        // Only needed to forget where removed objects started
+        private void WatchKills(bool wanted) {
+            if (wanted == watchingKills) return;
+            watchingKills = wanted;
+            if (wanted) Subscribe(nameof(OnEntityKill));
+            else Unsubscribe(nameof(OnEntityKill));
+        }
+
         private void OnServerInitialized() {
+            Listen(false);
+            WatchKills(false);
             StoreIcons();
             timer.Every(Redraw, DrawGizmos);
             timer.Every(0.2f, UpdateHuds);
@@ -261,6 +287,7 @@ namespace Oxide.Plugins
             modes.Remove(player);
             centerPivot.Remove(player);
             clipboard.Remove(player);
+            nextDuplicate.Remove(player);
             surfaceSnapToggled.Remove(player);
             huds.Remove(player);
             openMenus.Remove(player);
@@ -337,13 +364,15 @@ namespace Oxide.Plugins
         private readonly Dictionary<BaseEntity, Vector3> homes = new Dictionary<BaseEntity, Vector3>();
 
         private void OnEntityKill(BaseNetworkable entity) {
-            if (entity is BaseEntity e) homes.Remove(e);
+            if (entity is BaseEntity e && homes.Remove(e) && homes.Count == 0) WatchKills(false);
         }
 
         private void RememberHome(Gizmo g) {
             if (!g.HasEntity) g.FreeHome ??= g.Position;
-            else if (!homes.ContainsKey(g.Entity))
+            else if (!homes.ContainsKey(g.Entity)) {
                 homes[g.Entity] = g.Entity.transform.position;
+                WatchKills(true);
+            }
         }
 
         private const float CenterRadius = 0.15f; // aim this close and the middle handle is picked
@@ -628,12 +657,17 @@ namespace Oxide.Plugins
             }
         }
 
+        // Reused for every ray, as surface snap casts one on each input tick
+        private readonly RaycastHit[] hits = new RaycastHit[64];
+
         // Puts the object where you aim, its base against the surface, keeping its heading
         private void SnapToSurface(Gizmo g, Ray ray) {
             var ent = g.Entity;
             float nearest = float.MaxValue;
             Vector3 point = Vector3.zero, normal = Vector3.up;
-            foreach (var hit in Physics.RaycastAll(ray, config.SurfaceRange, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) {
+            int count = Physics.RaycastNonAlloc(ray, hits, config.SurfaceRange, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++) {
+                var hit = hits[i];
                 if (hit.distance >= nearest || IsPartOf(ent, hit)) continue;
                 nearest = hit.distance;
                 point = hit.point;
@@ -955,21 +989,25 @@ namespace Oxide.Plugins
         // ---- HUD: hints for whatever you can do right now ----
         private const string HudName = "tinker.hud";
         // What each player currently sees, so the UI is only re-sent when it changes
-        private readonly Dictionary<BasePlayer, (bool, bool, string, Mode, bool, bool, bool)> huds =
-            new Dictionary<BasePlayer, (bool, bool, string, Mode, bool, bool, bool)>();
+        private readonly Dictionary<BasePlayer, (bool, bool, string, ulong, Mode, bool, bool, bool)> huds =
+            new Dictionary<BasePlayer, (bool, bool, string, ulong, Mode, bool, bool, bool)>();
 
         private void UpdateHuds() {
+            bool inUse = gizmos.Count > 0;
             foreach (var player in BasePlayer.activePlayerList) {
                 if (!HoldingTool(player) || !CanUse(player)) { HideHud(player); continue; }
+                inUse = true;
                 // Everything HudRows depends on
                 bool open = gizmos.TryGetValue(player, out var g);
-                var key = (open, open && g.HasEntity, open && g.Entity != null ? g.Entity.ShortPrefabName + g.Entity.skinID : "",
+                var key = (open, open && g.HasEntity, open && g.Entity != null ? g.Entity.ShortPrefabName : "",
+                    open && g.Entity != null ? g.Entity.skinID : 0UL,
                     ModeOf(player), centerPivot.Contains(player),
                     open && g.Active != Handle.None, open && g.Resetting != Handle.None);
                 if (huds.TryGetValue(player, out var shown) && shown.Equals(key)) continue;
                 huds[player] = key;
                 ShowHud(player, HudRows(player));
             }
+            Listen(inUse);
         }
 
         // A row is either status (name and value) or a control (key and what it does). A null name is a divider.
@@ -1076,6 +1114,12 @@ namespace Oxide.Plugins
         private void Unload() {
             foreach (var player in BasePlayer.activePlayerList) HideHud(player);
             foreach (var player in new List<BasePlayer>(openMenus)) CloseMenu(player);
+            // An unfinished drag still has to reach everyone's game
+            foreach (var g in gizmos.Values)
+                if (g.Active != Handle.None && g.Changed && g.Entity != null) Refresh(g.Entity);
+            foreach (var id in iconIds.Values)
+                FileStorage.server.Remove(CommunityEntity.ServerInstance.net.ID, uint.Parse(id));
+            config = null!;
         }
 
         // ---- Clickable menu: tap right click on the gizmo ----
@@ -1101,7 +1145,7 @@ namespace Oxide.Plugins
             // A full-screen layer: it frees the cursor, and clicking outside the menu closes it
             ui.Add(new CuiPanel {
                 CursorEnabled = true,
-                Image = { Color = "0 0 0 0.25", Material = "assets/content/ui/uibackgroundblur.mat" },
+                Image = { Color = "0 0 0 0.25", Material = config.BlurMaterial },
                 RectTransform = { AnchorMin = "0 0", AnchorMax = "1 1" }
             }, "Overlay", MenuName);
             ui.Add(new CuiButton {
@@ -1459,8 +1503,15 @@ namespace Oxide.Plugins
             Commit(ent);
         }
 
+        private readonly Dictionary<BasePlayer, float> nextDuplicate = new Dictionary<BasePlayer, float>();
+
         // A new object in the same spot, selected so it can be dragged away. Contents aren't copied.
         private void Duplicate(BasePlayer player, BaseEntity ent) {
+            if (nextDuplicate.TryGetValue(player, out float next) && Time.realtimeSinceStartup < next) {
+                Reply(player, "Cooldown");
+                return;
+            }
+            nextDuplicate[player] = Time.realtimeSinceStartup + config.DuplicateCooldown;
             var copy = GameManager.server.CreateEntity(ent.PrefabName, ent.transform.position, ent.transform.rotation);
             if (copy == null) { Reply(player, "NoDuplicate"); return; }
             copy.OwnerID = player.userID;
@@ -1474,9 +1525,10 @@ namespace Oxide.Plugins
 
         // ---- Selection outline ----
         // The corners of the entity's own bounds, so the box turns and scales with it
+        private static readonly Vector3[] corners = new Vector3[8]; // shared; used at once by each caller
+
         private static Vector3[] Corners(BaseEntity ent) {
             var b = ent.bounds;
-            var corners = new Vector3[8];
             for (int i = 0; i < 8; i++)
                 corners[i] = ent.transform.TransformPoint(b.center + Vector3.Scale(b.extents,
                     new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f)));
@@ -1516,7 +1568,7 @@ namespace Oxide.Plugins
         }
 
         // For each probe: the underside of the hitbox, and the ground below it. The smallest gap wins.
-        private static bool TryHitboxLift(BaseEntity ent, out float lift) {
+        private bool TryHitboxLift(BaseEntity ent, out float lift) {
             lift = float.MinValue;
             var colliders = new List<Collider>();
             var area = new Bounds();
@@ -1555,10 +1607,12 @@ namespace Oxide.Plugins
         }
 
         // Highest terrain or object below a point, ignoring the entity itself, its children and players
-        private static float SurfaceUnder(BaseEntity ent, Vector3 from) {
+        private float SurfaceUnder(BaseEntity ent, Vector3 from) {
             float surface = TerrainMeta.HeightMap.GetHeight(from);
-            foreach (var hit in Physics.RaycastAll(from, Vector3.down, 1000f,
-                         Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) {
+            int count = Physics.RaycastNonAlloc(from, Vector3.down, hits, 1000f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++) {
+                var hit = hits[i];
                 if (IsPartOf(ent, hit)) continue;
                 surface = Mathf.Max(surface, hit.point.y);
             }
@@ -1566,8 +1620,8 @@ namespace Oxide.Plugins
         }
 
         // For objects without a usable hitbox: the outline box's lowest corner, under its middle
-        private static float BoundsLift(BaseEntity ent) {
-            var corners = Corners(ent);
+        private float BoundsLift(BaseEntity ent) {
+            Corners(ent);
             float bottom = corners[0].y, top = corners[0].y;
             foreach (var corner in corners) {
                 bottom = Mathf.Min(bottom, corner.y);
@@ -1689,7 +1743,7 @@ namespace Oxide.Plugins
             if (ticksToSkip > 0) { ticksToSkip--; return; }
             redrawTicks = RedrawTicks();
             ticksToSkip = redrawTicks - 1;
-            var watch = System.Diagnostics.Stopwatch.StartNew();
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             bool drew = false;
 
             foreach (var pair in gizmos) {
@@ -1748,7 +1802,7 @@ namespace Oxide.Plugins
             }
 
             // Idle passes that draw nothing would make drawing look cheaper than it is
-            if (drew) drawCost = Mathf.Lerp(drawCost, (float)watch.Elapsed.TotalSeconds, 0.1f);
+            if (drew) drawCost = Mathf.Lerp(drawCost, (float)(System.Diagnostics.Stopwatch.GetTimestamp() - started) / System.Diagnostics.Stopwatch.Frequency, 0.1f);
         }
 
         // Everything is drawn over the world, at full strength at any distance
@@ -1765,12 +1819,12 @@ namespace Oxide.Plugins
             PlaneAxes(g, h, out var a, out var b);
             a *= g.Size * stretch;
             b *= g.Size * stretch;
-            Vector3[] k = {
-                g.Position + (a + b) * PlaneMin, g.Position + a * PlaneMax + b * PlaneMin,
-                g.Position + (a + b) * PlaneMax, g.Position + a * PlaneMin + b * PlaneMax
-            };
-            for (int i = 0; i < 4; i++)
-                Line(player, k[i], k[(i + 1) % 4], c, t);
+            Vector3 near = g.Position + (a + b) * PlaneMin, far = g.Position + (a + b) * PlaneMax;
+            Vector3 alongA = g.Position + a * PlaneMax + b * PlaneMin, alongB = g.Position + a * PlaneMin + b * PlaneMax;
+            Line(player, near, alongA, c, t);
+            Line(player, alongA, far, c, t);
+            Line(player, far, alongB, c, t);
+            Line(player, alongB, near, c, t);
         }
     }
 }
