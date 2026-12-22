@@ -203,6 +203,8 @@ namespace Oxide.Plugins
             public Vector3 StartPosition, StartHit, DragNormal;
             public Quaternion StartRotation;
             public Vector3 Grab, Tangent;  // where a ring was grabbed, and which way it turns there
+            public Vector3 StartArm; // from the middle of the ring to where the aim first crossed it
+            public bool ByAngle;     // false when the ring was grabbed edge-on
             public Vector3 TurnAxis;
             public Vector3 FanStart;       // towards the middle of the grabbed arrow, as it was
             public float Angle;
@@ -619,8 +621,11 @@ namespace Oxide.Plugins
                 g.TurnAxis = Axis(g, g.Hover);
                 g.TurnSize = g.Size;
                 g.Tangent = Vector3.Cross(g.TurnAxis, g.Grab - g.Position).normalized;
-                if (!ClosestOnAxis(g.Grab, g.Tangent, ray, out float grabbed)) return;
-                g.StartHit = g.Tangent * grabbed;
+                g.ByAngle = RingArm(g, ray, out g.StartArm);
+                if (!g.ByAngle) {
+                    if (!ClosestOnAxis(g.Grab, g.Tangent, ray, out float grabbed)) return;
+                    g.StartHit = g.Tangent * grabbed;
+                }
                 g.Angle = 0f;
                 // Taken before Active is set, so it isn't turned by the drag
                 g.FanStart = (ArcPoint(g, g.Hover, 1f, ArcStart + ArcSweep * 0.5f) - g.Position).normalized;
@@ -750,12 +755,39 @@ namespace Oxide.Plugins
             return best;
         }
 
-        // Dragging along the ring's tangent turns it; one radius of travel is one radian
+        private const float EdgeOn = 0.2f;    // flatter views than this make the ring's plane unusable
+        private const float ArmMinimum = 0.2f; // of the gizmo's size: nearer the middle, the angle jumps about
+
+        // Where the aim crosses the plane of the ring being turned, seen from its middle
+        private static bool RingArm(Gizmo g, Ray ray, out Vector3 arm) {
+            arm = Vector3.zero;
+            float facing = Vector3.Dot(ray.direction, g.TurnAxis);
+            if (Mathf.Abs(facing) < EdgeOn) return false;
+            float distance = Vector3.Dot(g.Position - ray.origin, g.TurnAxis) / facing;
+            if (distance <= 0f) return false;
+            arm = ray.GetPoint(distance) - g.Position;
+            return arm.magnitude > ArmMinimum * g.TurnSize;
+        }
+
+        // How far round the aim has gone since the drag began, in degrees
+        private static bool TurnOf(Gizmo g, Ray ray, out float degrees) {
+            degrees = 0f;
+            if (g.ByAngle) {
+                if (!RingArm(g, ray, out var arm)) return false;
+                // Counted on from the last angle, so it can go past half a turn and keep going
+                degrees = g.RawAngle + Mathf.DeltaAngle(g.RawAngle, Vector3.SignedAngle(g.StartArm, arm, g.TurnAxis));
+                return true;
+            }
+            // Seen edge-on: slide along the ring's tangent, one radius of travel being one radian
+            if (!ClosestOnAxis(g.Grab, g.Tangent, ray, out float along)) return false;
+            degrees = (along - Vector3.Dot(g.StartHit, g.Tangent)) / g.TurnSize * Mathf.Rad2Deg;
+            return true;
+        }
+
+        // The ring turns by as far as the aim travels around it
         private void Rotate(Gizmo g, Ray ray, Ray before) {
-            if (!ClosestOnAxis(g.Grab, g.Tangent, ray, out float t)) return;
-            float Degrees(float along) => (along - Vector3.Dot(g.StartHit, g.Tangent)) / g.TurnSize * Mathf.Rad2Deg;
-            float raw = Degrees(t);
-            float aimed = ClosestOnAxis(g.Grab, g.Tangent, before, out float earlier) ? Degrees(earlier) : raw;
+            if (!TurnOf(g, ray, out float raw)) return;
+            float aimed = TurnOf(g, before, out float earlier) ? earlier : raw;
             g.Turn += (aimed - g.RawAngle) * g.Gain;
             g.RawAngle = raw;
             float angle = g.Snap ? SnapTo(g.Turn, AngleSnap * g.Gain) : g.Turn;
